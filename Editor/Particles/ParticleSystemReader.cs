@@ -55,6 +55,7 @@ namespace UnityToRebelFork.Editor.Particles
             ReadShape(system, data);
             ReadOverLifetime(system, data);
             ReadRenderer(system, data);
+            ReadTrails(system, data);
             ReportUnsupported(system, data);
             return data;
         }
@@ -429,10 +430,39 @@ namespace UnityToRebelFork.Editor.Particles
                 data.Unsupported.Add("sorting by age is not supported (" + renderer.sortMode + ")");
         }
 
+        private static void ReadTrails(ParticleSystem system, ParticleSystemData data)
+        {
+            var trails = system.trails;
+            if (!trails.enabled) return;
+            data.TrailsEnabled = true;
+            data.TrailMode = trails.mode == ParticleSystemTrailMode.Ribbon ? TrailKind.Ribbon : TrailKind.Particles;
+            data.TrailRatio = trails.ratio;
+            data.TrailLifetime = Convert(trails.lifetime);
+            data.TrailMinVertexDistance = trails.minVertexDistance;
+            switch (trails.textureMode)
+            {
+                case ParticleSystemTrailTextureMode.Tile: data.TrailTextureMode = TrailTextureKind.Tile; break;
+                case ParticleSystemTrailTextureMode.DistributePerSegment: data.TrailTextureMode = TrailTextureKind.DistributeEvenly; break;
+                case ParticleSystemTrailTextureMode.RepeatPerSegment: data.TrailTextureMode = TrailTextureKind.RepeatPerSegment; break;
+                default: data.TrailTextureMode = TrailTextureKind.Stretch; break;
+            }
+            data.TrailWorldSpace = trails.worldSpace;
+            data.TrailDieWithParticles = trails.dieWithParticles;
+            data.TrailSizeAffectsWidth = trails.sizeAffectsWidth;
+            data.TrailSizeAffectsLifetime = trails.sizeAffectsLifetime;
+            data.TrailInheritParticleColor = trails.inheritParticleColor;
+            data.TrailColorOverLifetime = Convert(trails.colorOverLifetime);
+            data.TrailColorOverTrail = Convert(trails.colorOverTrail);
+            data.TrailWidthOverTrail = Convert(trails.widthOverTrail);
+            data.TrailRibbonCount = Mathf.Max(1, trails.ribbonCount);
+            if (trails.attachRibbonsToTransform) data.Unsupported.Add("ribbons that are attached to the transform are not followed to it");
+            if (trails.splitSubEmitterRibbons) data.Unsupported.Add("ribbons are not split by the sub emitters that make the particles");
+            if (trails.generateLightingData) data.Unsupported.Add("lighting data of trails is not used");
+        }
+
         private static void ReportUnsupported(ParticleSystem system, ParticleSystemData data)
         {
             var unsupported = new List<string>();
-            if (system.trails.enabled) unsupported.Add("trails are not supported");
             if (system.trigger.enabled) unsupported.Add("trigger is not supported");
             if (system.lights.enabled) unsupported.Add("lights are not supported");
             if (system.externalForces.enabled) unsupported.Add("external forces are not supported");

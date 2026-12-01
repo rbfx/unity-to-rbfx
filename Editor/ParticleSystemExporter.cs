@@ -79,6 +79,18 @@ namespace UnityToRebelFork.Editor
             }
 
             var data = ParticleSystemReader.Read(system, material, mesh);
+            if (renderer != null && data.TrailsEnabled && renderer.trailMaterial != null)
+            {
+                // The trails have a material of their own.
+                var trailMaterial = renderer.trailMaterial;
+                if (MaterialTextureRules.IsDistortion(trailMaterial.shader.name, trailMaterial.name))
+                    data.Unsupported.Add("the trail material '" + trailMaterial.name + "' is a distortion: the particle material is used");
+                else
+                {
+                    ParticleShaders.Add(trailMaterial.shader);
+                    data.TrailMaterialPath = _orchestrator.Value.ScheduleExport(trailMaterial);
+                }
+            }
             if (distortion)
             {
                 // The material bends what is behind the particles with a normal map; Toe draws no such thing (yet), and a normal map is no color.

@@ -249,6 +249,42 @@ namespace UnityToRebelFork.Editor.Particles
             }, new[] { In("pos", position), In("size", size), In("frame", frame), In("color", color), In("rotation", rotation), In("direction", direction) });
         }
 
+        /// <summary>
+        /// The RenderRibbon node: <paramref name="mode"/> 0 draws a trail behind every particle, 1 one strip through the particles (in the order of <paramref name="order"/>, one
+        /// strip for every value of <paramref name="group"/>). The width and the color curves are along the strip: 0 at the newest end, 1 at the oldest.
+        /// </summary>
+        public void RenderRibbon(string material, int mode, bool worldspace, int textureMode, float trailLifetime, float minVertexDistance, int maxPoints, bool dieWithParticle,
+            IList<float[]> widthCurve, IList<float[]> colorCurve, Pin position, Pin width, Pin color, Pin order = default, Pin group = default)
+        {
+            var properties = new List<XElement>
+            {
+                Property("Material", "ResourceRef", "Material;" + material), Property("Mode", "Int", mode.ToString(CultureInfo.InvariantCulture)),
+                Property("Max Points", "Int", maxPoints.ToString(CultureInfo.InvariantCulture)), Property("Min Vertex Distance", "Float", F(minVertexDistance)),
+                Property("Trail Lifetime", "Float", F(trailLifetime)), Property("Orientation", "Int", "0"),
+                Property("Texture Mode", "Int", textureMode.ToString(CultureInfo.InvariantCulture)),
+                Property("Is Worldspace", "Bool", worldspace ? "True" : "False"), Property("Die With Particle", "Bool", dieWithParticle ? "True" : "False"),
+            };
+            if (widthCurve != null && widthCurve.Count > 0) properties.Add(CurveProperty("Width Curve", "Float", widthCurve));
+            if (colorCurve != null && colorCurve.Count > 0) properties.Add(CurveProperty("Color Curve", "Color", colorCurve));
+            var inputs = new List<KeyValuePair<string, Pin>> { In("pos", position), In("width", width), In("color", color) };
+            if (order.IsValid && group.IsValid)
+            {
+                inputs.Add(In("order", order));
+                inputs.Add(In("group", group));
+            }
+            Node("RenderRibbon", properties, inputs);
+        }
+
+        private static XElement CurveProperty(string name, string type, IList<float[]> keys)
+        {
+            var frames = new XElement("keyframes");
+            foreach (var key in keys)
+                frames.Add(new XElement("keyframe", new XAttribute("time", F(key[0])), new XAttribute("value", string.Join(" ", key.Skip(1).Select(F)))));
+            return new XElement("property", new XAttribute("name", name), new XAttribute("type", "VariantCurve"),
+                new XElement("value", new XAttribute("name", ""), new XAttribute("type", type), new XAttribute("interpolation", "linear"),
+                    new XAttribute("splineTension", "0.5"), frames));
+        }
+
         public void RenderMesh(string model, string material, bool worldspace, Pin transform, Pin color = default)
         {
             var inputs = new List<KeyValuePair<string, Pin>> { In("transform", transform) };

@@ -118,6 +118,9 @@ namespace UnityToRebelFork.Editor.Particles
 
         private float _prewarmSeconds;
 
+        /// <summary>The age of a particle, 0 to 1, in the update graph (for what is drawn after it is worked out).</summary>
+        private Pin _age;
+
         private void Warn(string message) => _result.Warnings.Add(_prefix + message);
 
         // ---- Values that vary ----
@@ -541,6 +544,13 @@ namespace UnityToRebelFork.Editor.Particles
             g.Set("color", "Color", startColor);
 
             if (_d.SheetEnabled) g.Set("frame0", "Float", StartValue(_d.SheetStartFrame));
+
+            if (_d.TrailsEnabled && _d.TrailMode == TrailKind.Ribbon)
+            {
+                // Ribbons run through the particles in the order they were born; with several ribbons the particles are shared among them.
+                g.Set("birth", "Float", g.EffectTime());
+                g.Set("ribbon", "Float", _d.TrailRibbonCount > 1 ? g.Floor(g.Random(0f, _d.TrailRibbonCount)) : g.Const(0f));
+            }
         }
 
         private static IEnumerable<XElement> ShapeProperties(ParticleSystemData d, float radius, float angle, float length, int from, bool hasArc, bool hasFrom = true)
@@ -681,6 +691,7 @@ namespace UnityToRebelFork.Editor.Particles
             var lifetime = g.Get("lifetime", "Float");
             g.Expire(time, lifetime);
             var age = g.Divide(time, lifetime);
+            _age = age;
 
             var velocity = g.Get("vel", "Vector3");
             var zero = g.Const(0f);
@@ -838,6 +849,85 @@ namespace UnityToRebelFork.Editor.Particles
         }
 
         private void BuildRender(GraphBuilder g, Pin position, Pin velocity, Pin size, Pin rotation, Pin color, Pin frame, int rows, int columns)
+        {
+            BuildParticleRender(g, position, velocity, size, rotation, color, frame, rows, columns);
+            BuildTrails(g, position, size, color);
+        }
+
+        /// <summary>
+        /// The trails module: a RenderRibbon node. A trail behind every particle (the points it left, a point every minimum vertex distance, for the trail's lifetime), or in ribbon
+        /// mode one strip through the particles themselves. The width is the size of the particle times the curve along the trail; the color is the color of the particle (when it is
+        /// inherited) times the gradient over the particle's life and the gradient along the trail.
+        /// </summary>
+        private void BuildTrails(GraphBuilder g, Pin position, Pin size, Pin color)
+        {
+            if (!_d.TrailsEnabled) return;
+            string material = !string.IsNullOrEmpty(_d.TrailMaterialPath) ? _d.TrailMaterialPath : _d.MaterialPath;
+            if (string.IsNullOrEmpty(_d.TrailMaterialPath)) Warn("the trails have no material of their own: the material of the particles is used");
+            if (_d.TrailSizeAffectsLifetime) Warn("the trails do not last longer for bigger particles");
+
+            // The width: the size of the particle, by the curve along the trail.
+            var width = _d.TrailSizeAffectsWidth ? g.Break(size)[0] : g.Const(1f);
+            if (_d.TrailRatio < 1f) width = g.Select(g.Less(RandomAttribute("rnd_trail"), g.Const(_d.TrailRatio)), width, g.Const(0f));
+            List<float[]> widthCurve = null;
+            var factor = _d.TrailWidthOverTrail;
+            switch (factor.Mode)
+            {
+                case CurveMode.Constant:
+                case CurveMode.TwoConstants:
+                    if (Math.Abs(ConstantOf(factor) - 1f) > 1e-6f) width = g.Multiply(width, g.Const(ConstantOf(factor)));
+                    break;
+                default:
+                    widthCurve = FloatKeys(factor.Curve, factor.Multiplier);
+                    if (factor.Mode == CurveMode.TwoCurves) Warn("the width along a trail between two curves is the upper curve");
+                    break;
+            }
+
+            // The color: of the particle, by the gradient over the particle's life.
+            var tint = _d.TrailInheritParticleColor ? color : g.ConstColor(1f, 1f, 1f, 1f);
+            var overLife = _d.TrailColorOverLifetime;
+            if (overLife.Mode != GradientMode.Color || overLife.Color.Any(c => Math.Abs(c - 1f) > 1e-6f))
+                tint = g.Multiply(tint, ColorValue(g, overLife, () => _age, () => RandomAttribute("rnd_trailcolor")));
+
+            // The color along the trail goes in the node as a curve.
+            List<float[]> colorCurve = null;
+            var along = _d.TrailColorOverTrail;
+            switch (along.Mode)
+            {
+                case GradientMode.Color:
+                    if (along.Color.Any(c => Math.Abs(c - 1f) > 1e-6f)) tint = g.Multiply(tint, g.ConstColor(along.Color[0], along.Color[1], along.Color[2], along.Color[3]));
+                    break;
+                case GradientMode.Gradient:
+                case GradientMode.TwoGradients:
+                    colorCurve = ColorKeys(along.Gradient);
+                    if (along.Mode == GradientMode.TwoGradients) Warn("the color along a trail between two gradients is the upper gradient");
+                    break;
+                default:
+                    Warn("the color along a trail is a gradient or a color: " + along.Mode + " is not converted");
+                    break;
+            }
+
+            // Where the points are kept: in the space of the particles, or brought to the one the trail wants.
+            bool simWorld = _d.Space == SimulationSpace.World;
+            var where = position;
+            if (simWorld != _d.TrailWorldSpace) where = _d.TrailWorldSpace ? g.TransformPoint(g.LocalToWorld(), position) : g.TransformPoint(g.WorldToLocal(), position);
+
+            int textureMode = _d.TrailTextureMode == TrailTextureKind.Tile ? 1 : _d.TrailTextureMode == TrailTextureKind.RepeatPerSegment ? 2 : 0;
+            if (_d.TrailMode == TrailKind.Ribbon)
+            {
+                g.RenderRibbon(material, 1, _d.TrailWorldSpace, textureMode, 1f, 0.05f, 32, true, widthCurve, colorCurve, where, width, tint, _update.Get("birth", "Float"), _update.Get("ribbon", "Float"));
+                if (_d.TrailRibbonCount > 1) Warn("the particles of ribbons are shared by chance, not in turn");
+                return;
+            }
+
+            // How long a point lasts: the trail's lifetime is a multiple of the particle's.
+            float lifetime = Math.Max(1e-3f, ConstantOf(_d.TrailLifetime) * ConstantOf(_d.StartLifetime));
+            if (_d.TrailLifetime.Mode != CurveMode.Constant || _d.StartLifetime.Mode != CurveMode.Constant) Warn("the lifetime of a trail is the mean of the lifetimes it can have");
+            int maxPoints = (int)Math.Min(96f, Math.Max(8f, Math.Ceiling(lifetime / Math.Max(1f / 60f, _d.TrailMinVertexDistance * 0.1f))));
+            g.RenderRibbon(material, 0, _d.TrailWorldSpace, textureMode, lifetime, Math.Max(_d.TrailMinVertexDistance, 1e-3f), maxPoints, _d.TrailDieWithParticles, widthCurve, colorCurve, where, width, tint);
+        }
+
+        private void BuildParticleRender(GraphBuilder g, Pin position, Pin velocity, Pin size, Pin rotation, Pin color, Pin frame, int rows, int columns)
         {
             var axes = g.Break(size);
             var angles = g.Break(rotation);

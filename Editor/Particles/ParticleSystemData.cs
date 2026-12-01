@@ -177,6 +177,25 @@ namespace UnityToRebelFork.Editor.Particles
         public float Probability = 1f;
     }
 
+    /// <summary>How the trails of a system are made.</summary>
+    public enum TrailKind
+    {
+        /// <summary>Every particle leaves a trail of its own.</summary>
+        Particles,
+
+        /// <summary>A ribbon runs through the particles themselves, in the order they were born (Unity's "Ribbon" mode).</summary>
+        Ribbon,
+    }
+
+    /// <summary>How the texture runs along a trail (Unity's <c>ParticleSystemTrailTextureMode</c>).</summary>
+    public enum TrailTextureKind
+    {
+        Stretch,
+        Tile,
+        DistributeEvenly,
+        RepeatPerSegment,
+    }
+
     public sealed class ParticleSystemData
     {
         public string Name = "ParticleSystem";
@@ -318,6 +337,41 @@ namespace UnityToRebelFork.Editor.Particles
         public float StretchCameraScale;
         public float MinParticleSize;
         public float MaxParticleSize = 0.5f;
+
+        // Trails module.
+        public bool TrailsEnabled;
+        public TrailKind TrailMode = TrailKind.Particles;
+
+        /// <summary>The part of the particles that have trails (0 to 1).</summary>
+        public float TrailRatio = 1f;
+
+        /// <summary>How long the points of a trail last, as a multiple of the lifetime of the particle.</summary>
+        public CurveData TrailLifetime = CurveData.Of(1f);
+
+        public float TrailMinVertexDistance = 0.2f;
+        public TrailTextureKind TrailTextureMode = TrailTextureKind.Stretch;
+
+        /// <summary>The points of the trail stay where they were in the world (otherwise they move with the system).</summary>
+        public bool TrailWorldSpace;
+
+        public bool TrailDieWithParticles = true;
+        public bool TrailSizeAffectsWidth = true;
+        public bool TrailSizeAffectsLifetime;
+        public bool TrailInheritParticleColor = true;
+
+        /// <summary>The colour of the whole trail by the age of its particle.</summary>
+        public ColorData TrailColorOverLifetime = new ColorData { Mode = GradientMode.Color, Color = new[] { 1f, 1f, 1f, 1f } };
+
+        /// <summary>The colour along the trail: 0 at the particle, 1 at the oldest point.</summary>
+        public ColorData TrailColorOverTrail = new ColorData { Mode = GradientMode.Color, Color = new[] { 1f, 1f, 1f, 1f } };
+
+        /// <summary>The factor of the width along the trail: 0 at the particle, 1 at the oldest point.</summary>
+        public CurveData TrailWidthOverTrail = CurveData.Of(1f);
+
+        /// <summary>In ribbon mode: how many ribbons the particles are shared among.</summary>
+        public int TrailRibbonCount = 1;
+
+        public string TrailMaterialPath = "";
 
         /// <summary>Modules that are on and that the converter has no node for: shown in the report.</summary>
         public List<string> Unsupported = new List<string>();
