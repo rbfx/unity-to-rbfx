@@ -16,7 +16,11 @@ namespace UnityToRebelFork.Editor
             var scene = new Scene();
             scene.Name = name;
 
-            scene.Components.Add(new RenderPipeline());
+            // A linear Unity project is lit in linear space: its lights, colours and the sky are only right when the engine does the same.
+            scene.Components.Add(new RenderPipeline
+            {
+                ColorSpace = PlayerSettings.colorSpace == UnityEngine.ColorSpace.Linear ? ColorSpace.HDRLinear : ColorSpace.LDRGamma,
+            });
             var octree = new Octree();
             scene.Components.Add(octree);
             //scene.Components.Add(new ReflectionProbeManager());

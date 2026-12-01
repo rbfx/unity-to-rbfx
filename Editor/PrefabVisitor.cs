@@ -724,7 +724,7 @@ namespace UnityToRebelFork.Editor
         private void PopulateDefaultLightProperties(Light component, UnityEngine.Light light)
         {
             component.Color = ToRebelForkColorSpace(light.color);
-            component.BrightnessMultiplier = light.intensity;
+            component.BrightnessMultiplier = ToRebelForkBrightness(light.color, light.intensity);
             component.UsePhysicalValues = false;
             component.DepthConstantBias = 0.0001f;
             component.CastShadows = light.shadows != LightShadows.None;
@@ -739,6 +739,21 @@ namespace UnityToRebelFork.Editor
         private Color ToRebelForkColorSpace(Color lightColor)
         {
             return lightColor;
+        }
+
+        /// <summary>
+        /// Unity's light is linear(colour) * intensity in a linear project. rbfx and Toe take colour * brightness as a gamma-space value and convert it to linear
+        /// themselves (the sRGB curve up to 1, a power of 2.2 above it), so an intensity of 3 would become 3^2.2 = 11. The brightness is chosen so that the brightest
+        /// channel comes out at the linear value Unity has (exact for a white light, close for a coloured one). A gamma project keeps the intensity as it is.
+        /// </summary>
+        private static float ToRebelForkBrightness(Color lightColor, float intensity)
+        {
+            if (PlayerSettings.colorSpace != UnityEngine.ColorSpace.Linear) return intensity;
+            var brightest = Mathf.Max(lightColor.r, Mathf.Max(lightColor.g, lightColor.b));
+            if (brightest <= 0f || intensity <= 0f) return intensity;
+            var linear = Mathf.GammaToLinearSpace(brightest) * intensity;
+            var gamma = linear >= 1f ? Mathf.Pow(linear, 1f / 2.2f) : Mathf.LinearToGammaSpace(linear);
+            return gamma / brightest;
         }
         
         private Component VisitPointLight(UnityEngine.Light light)
