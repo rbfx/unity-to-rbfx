@@ -88,6 +88,35 @@ namespace UnityToRebelFork.VertexColorBake
             return existing;
         }
 
+        /// <summary>A string that is equal for materials that look the same: the shader, the queue, the keywords and every property value (textures by asset path, scale and offset).</summary>
+        public static string ContentKey(Material material)
+        {
+            var sb = new System.Text.StringBuilder();
+            var shader = material.shader;
+            sb.Append(shader.name).Append('|').Append(material.renderQueue).Append('|');
+            var keywords = new System.Collections.Generic.List<string>(material.shaderKeywords);
+            keywords.Sort(System.StringComparer.Ordinal);
+            sb.Append(string.Join(",", keywords));
+            for (var i = 0; i < shader.GetPropertyCount(); i++)
+            {
+                var name = shader.GetPropertyName(i);
+                sb.Append('|').Append(name).Append('=');
+                switch (shader.GetPropertyType(i))
+                {
+                    case ShaderPropertyType.Color: sb.Append(material.GetColor(name)); break;
+                    case ShaderPropertyType.Vector: sb.Append(material.GetVector(name)); break;
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range: sb.Append(material.GetFloat(name).ToString("R", System.Globalization.CultureInfo.InvariantCulture)); break;
+                    case ShaderPropertyType.Texture:
+                        var texture = material.GetTexture(name);
+                        sb.Append(texture == null ? "" : AssetDatabase.GetAssetPath(texture) + ":" + texture.name)
+                          .Append(material.GetTextureScale(name)).Append(material.GetTextureOffset(name));
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
         private static bool IsTransparent(Material source)
         {
             if (source.HasProperty("_Surface")) return source.GetFloat("_Surface") > 0.5f;
