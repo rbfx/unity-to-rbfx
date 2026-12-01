@@ -15,6 +15,9 @@ namespace UnityToRebelFork.Editor
 
         public string TempFolder { get; set; } = "Tmp/";
 
+        /// <summary>The skinned renderer each mesh is exported for, when the mesh is not inside a model file (a mesh baked to an asset has no FBX to find its renderer in): its bones come from here.</summary>
+        public System.Collections.Generic.Dictionary<Mesh, SkinnedMeshRenderer> MeshRenderers { get; } = new System.Collections.Generic.Dictionary<Mesh, SkinnedMeshRenderer>();
+
         /// <summary>
         /// A character prefab with a humanoid Animator. When set, humanoid clips are baked onto its skeleton by sampling
         /// (see <see cref="HumanoidClipBaker"/>) instead of exported from their curves, which hold muscle values.

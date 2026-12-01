@@ -118,6 +118,7 @@ namespace UnityToRebelFork.Editor
             foreach (var skin in character != null ? character.GetComponentsInChildren<SkinnedMeshRenderer>(true) : Array.Empty<SkinnedMeshRenderer>())
             {
                 if (!skin.enabled || !IsActive(skin.transform, character.transform) || skin.sharedMesh == null) continue;
+                context.MeshRenderers[skin.sharedMesh] = skin;
                 var model = orchestrator.ScheduleExport(skin.sharedMesh);
                 var materials = skin.sharedMaterials.Select(m => orchestrator.ScheduleExport(m)).ToList();
                 // Custom shaders (Synty's) do not translate to rbfx materials: the game can build one from these textures.

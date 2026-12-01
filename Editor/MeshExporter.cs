@@ -45,6 +45,8 @@ namespace UnityToRebelFork.Editor
                 }
             }
 
+            if (skinRenderer == null) context.MeshRenderers.TryGetValue(asset, out skinRenderer);
+
             using (var stream = _settings.CreateFile(EvaluateResourcePath(asset)))
             {
                 using (var writer = new BinaryWriter(stream))
