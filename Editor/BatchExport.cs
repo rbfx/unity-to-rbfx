@@ -99,6 +99,8 @@ namespace UnityToRebelFork.Editor
             settings.Target = target;
             settings.NormalizeHumanoidClips = normalize && target == ExportTarget.Toe;
             settings.ToeCliPath = toeCli;
+            // Bones are named with spaces in some rigs (3ds Max "Bip001 Head"): clips, humanoid maps and manifests always write the escaped name, the model only with this.
+            settings.ASCIIOnly = Array.Exists(args, x => string.Equals(x, "-asciiNames", StringComparison.OrdinalIgnoreCase));
             settings.InlinePrefabs = scenePath != null;
             settings.SceneEnvironment = scenePath == null; // The game lights its levels (sky, zone and fog) itself.
             var context = new ExportContext(character) { HumanoidRig = character };
