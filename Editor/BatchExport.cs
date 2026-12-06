@@ -98,6 +98,7 @@ namespace UnityToRebelFork.Editor
             settings.path = outDir;
             settings.Target = target;
             settings.NormalizeHumanoidClips = normalize && target == ExportTarget.Toe;
+            settings.GroundHumanoidClips = Array.Exists(args, x => string.Equals(x, "-groundClips", StringComparison.OrdinalIgnoreCase));
             settings.ToeCliPath = toeCli;
             // Bones are named with spaces in some rigs (3ds Max "Bip001 Head"): clips, humanoid maps and manifests always write the escaped name, the model only with this.
             settings.ASCIIOnly = Array.Exists(args, x => string.Equals(x, "-asciiNames", StringComparison.OrdinalIgnoreCase));

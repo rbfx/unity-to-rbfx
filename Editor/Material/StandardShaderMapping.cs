@@ -33,8 +33,6 @@ namespace UnityToRebelFork.Editor
             model.MatEmissiveColor = (Vector4)shaderArgs._EmissionColor;
             model.NormalScale = shaderArgs._BumpScale;
             model.AlphaCutoff = shaderArgs._Cutoff;
-            model.Metallic = shaderArgs._Metallic;
-            model.Roughness = 1.0f-shaderArgs._Glossiness;
 
             if(shaderArgs._BumpMap != null)
                 model.Normal = orchestrator.Value.ScheduleExport(shaderArgs._BumpMap);
@@ -45,44 +43,14 @@ namespace UnityToRebelFork.Editor
             if (shaderArgs._MainTex != null)
                 model.Albedo = orchestrator.Value.ScheduleExport(shaderArgs._MainTex);
 
-            if (shaderArgs._OcclusionMap != null || shaderArgs._MetallicGlossMap != null)
-            {
-                var recipe = new TextureRecipe();
-                // R - Roughness ------------
-                if (shaderArgs._SmoothnessTextureChannel < 0.5)
-                {
-                    if (shaderArgs._MetallicGlossMap != null)
-                    {
-                        recipe.RChannel = shaderArgs._MetallicGlossMap;
-                        recipe.RMask = new Vector4(0.0f, 0.0f, 0.0f, 1.0f);
-                        recipe.RSourceRange = new Vector2(1.0f, 0.0f);
-                    }
-                }
-                else
-                {
-                    if (shaderArgs._MainTex != null)
-                    {
-                        recipe.RChannel = shaderArgs._MainTex;
-                        recipe.RMask = new Vector4(0.0f, 0.0f, 0.0f, 1.0f);
-                        recipe.RSourceRange = new Vector2(1.0f, 0.0f);
-                    }
-                }
-                // G - Metallic ------------
-                if (shaderArgs._MetallicGlossMap != null)
-                {
-                    recipe.GChannel = shaderArgs._MetallicGlossMap;
-                    recipe.GMask = new Vector4(0.299f, 0.587f, 0.114f, 0.0f);
-                }
-
-                // A - Occlusion ------------
-                if (shaderArgs._OcclusionMap != null)
-                {
-                    recipe.AChannel = shaderArgs._OcclusionMap;
-                    recipe.AMask = new Vector4(0.299f, 0.587f, 0.114f, 0.0f);
-                }
-
-                model.Properties = orchestrator.Value.ScheduleExport(recipe);
-            }
+            // With a metallic map Unity reads metallic from its red channel and smoothness from its alpha (or the albedo's) times _GlossMapScale, and ignores _Metallic and
+            // _Glossiness (often left at 0 and 0.5: multiplying the map by them made such materials dielectric).
+            var metallicGloss = shaderArgs._MetallicGlossMap;
+            var albedoSmoothness = shaderArgs._SmoothnessTextureChannel >= 0.5f;
+            var smoothnessSource = albedoSmoothness ? shaderArgs._MainTex : metallicGloss;
+            var smoothnessScale = metallicGloss != null || albedoSmoothness ? shaderArgs._GlossMapScale : shaderArgs._Glossiness;
+            MetallicWorkflow.Map(orchestrator.Value, model, metallicGloss, smoothnessSource, smoothnessScale, shaderArgs._Metallic, shaderArgs._Glossiness,
+                shaderArgs._OcclusionMap, shaderArgs._OcclusionStrength);
 
             return model;
         }

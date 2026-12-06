@@ -23,6 +23,12 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
 
         /// <summary>The raw texel (0..1, as stored) of a texture at a coordinate. <paramref name="texture"/> is an identity from <see cref="GetTexture"/>, "inline:&lt;guid&gt;" or "#none&lt;default type&gt;".</summary>
         Val Sample(string texture, SgSampleKind kind, Val uv);
+
+        /// <summary>
+        /// Whether a channel of a texture has the same value all over (a placeholder of a layer the material does not use): it carries nothing from texel to texel, so it is
+        /// never the source of an output, only part of its constant value.
+        /// </summary>
+        bool IsUniform(string texture, int channel);
     }
 
     /// <summary>One texture sample met while evaluating.</summary>
@@ -372,6 +378,8 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
 
                 case "SubGraphNode":
                     return EvaluateSubGraph(frame, node, output);
+                case "CustomFunctionNode":
+                    return CustomFunction(frame, node, output);
                 case "SubGraphOutputNode":
                     return In(frame, node, 0);
             }
@@ -385,6 +393,74 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
         {
             var length = (float)Math.Sqrt(a.X * a.X + a.Y * a.Y + a.Z * a.Z);
             return length == 0f ? a : new Val(a.X / length, a.Y / length, a.Z / length, 0f);
+        }
+
+        /// <summary>The number of components of a vector slot type (Vector2MaterialSlot: 2, UVMaterialSlot: 2), 0 for any other slot.</summary>
+        private static int Dimension(string slotType)
+        {
+            switch (slotType)
+            {
+                case "Vector1MaterialSlot": return 1;
+                case "Vector2MaterialSlot":
+                case "UVMaterialSlot": return 2;
+                case "Vector3MaterialSlot":
+                case "ColorRGBMaterialSlot":
+                case "NormalMaterialSlot":
+                case "PositionMaterialSlot": return 3;
+                case "Vector4MaterialSlot":
+                case "ColorRGBAMaterialSlot": return 4;
+                default: return 0;
+            }
+        }
+
+        private static bool IsTextureSlot(SgSlot slot) => slot.Type == "Texture2DInputMaterialSlot" || slot.Type == "Texture2DMaterialSlot";
+
+        /// <summary>
+        /// A Custom Function node: its HLSL is not run. A function with a vector output most often filters its main input (rescales a UV, tints a colour, adds detail to a
+        /// normal), so it gives that input unchanged: the first connected vector input with the output's number of components, else the first wider one (a UV out of texture
+        /// coordinates). A function that only takes textures gives its first texture (not a detail map, which is an overlay tiled over it) sampled at its first UV input, as a
+        /// normal when the output is a normal. A scalar output, or a function with nothing of the kind, gives the average of its inputs, like any unknown node.
+        /// </summary>
+        private Val CustomFunction(Frame frame, SgNode node, SgSlot output)
+        {
+            var name = (string)node.Raw["m_FunctionName"] ?? node.Name;
+            var size = output == null ? 0 : Dimension(output.Type);
+            if (size < 2) return Unknown(frame, node);
+
+            SgSlot main = null;
+            foreach (var slot in node.Slots)
+                if (slot.IsInput && Dimension(slot.Type) == size && frame.Doc.TryGetEdge(node.Id, slot.Id, out _)) { main = slot; break; }
+            if (main == null)
+                foreach (var slot in node.Slots)
+                    if (slot.IsInput && Dimension(slot.Type) > size && frame.Doc.TryGetEdge(node.Id, slot.Id, out _)) { main = slot; break; }
+            if (main != null)
+            {
+                Warnings.Add("custom function " + name + ": passed " + main.Name + " through");
+                return In(frame, node, main.Name);
+            }
+
+            SgSlot texture = null, uv = null;
+            foreach (var slot in node.Slots)
+            {
+                if (!slot.IsInput) continue;
+                if (texture == null && IsTextureSlot(slot) && (slot.Name ?? "").IndexOf("detail", StringComparison.OrdinalIgnoreCase) < 0) texture = slot;
+                if (uv == null && Dimension(slot.Type) == 2) uv = slot;
+            }
+            if (texture == null) return Unknown(frame, node);
+
+            var id = In(frame, node, texture.Name).Tex ?? "#none0";
+            var at = uv != null ? In(frame, node, uv.Name) : Uv;
+            var kind = size == 3 && (texture.Name ?? "").IndexOf("normal", StringComparison.OrdinalIgnoreCase) >= 0 ? SgSampleKind.Normal : SgSampleKind.Default;
+            Warnings.Add("custom function " + name + ": sampled " + texture.Name);
+            Samples.Add(new SgSampleRecord { NodeId = node.Id, Texture = id, Kind = kind, Uv = at });
+            var texel = inputs.Sample(id, kind, at);
+            if (kind != SgSampleKind.Normal) return texel;
+            var x = texel.X * 2f - 1f;
+            var y = texel.Y * 2f - 1f;
+            var z = (float)Math.Sqrt(Math.Max(0f, 1f - x * x - y * y));
+            var normal = Normalize3(new Val(x, y, z, 0f));
+            normal.W = 1f;
+            return normal;
         }
 
         /// <summary>A node the interpreter does not know: the average of what feeds it, so the influence of its inputs still shows.</summary>
@@ -533,7 +609,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             }
         }
 
-        private static string ExtractSubGraphGuid(string serialized)
+        internal static string ExtractSubGraphGuid(string serialized)
         {
             if (string.IsNullOrEmpty(serialized)) return null;
             try

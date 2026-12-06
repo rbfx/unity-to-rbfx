@@ -17,30 +17,27 @@ namespace UnityToRebelFork.Editor
     public static class HumanoidClipBaker
     {
         /// <summary>
-        /// Animations/&lt;rig&gt;/&lt;clip&gt;.ani. Clips from "Model@Clip.fbx" files are named after the part after '@'.
+        /// Animations/&lt;rig&gt;/&lt;clip&gt;.ani. Clips from "Model@Clip.fbx" files are named after the part after '@'; the only clip of a file without '@' is
+        /// named after the file (see <see cref="ClipName"/>).
         /// </summary>
         public static string EvaluateResourcePath(AnimationClip clip, GameObject rig)
         {
             return $"Animations/{ExporterBase.SafeFileName(rig.name)}/{ExporterBase.SafeFileName(ClipName(clip))}.ani";
         }
 
+        /// <summary>
+        /// The name of a clip: the part after '@' of a "Model@Clip.fbx" file (with the take's name after it when the file has several), the file's name
+        /// when a file without '@' holds only this clip (Blender exports name every take "Armature|Action": the files of a pack would all give the
+        /// same name, "root|attack", and overwrite each other's .ani), otherwise the take's name.
+        /// </summary>
         public static string ClipName(AnimationClip clip)
         {
             var path = AssetDatabase.GetAssetPath(clip);
-            if (!string.IsNullOrEmpty(path))
-            {
-                var file = Path.GetFileNameWithoutExtension(path);
-                int at = file.IndexOf('@');
-                if (at >= 0 && at + 1 < file.Length)
-                {
-                    // A file with several takes keeps the take names.
-                    var clips = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>()
-                        .Count(c => !c.name.StartsWith("__preview__"));
-                    return clips <= 1 ? file.Substring(at + 1) : file.Substring(at + 1) + "_" + clip.name;
-                }
-            }
-            return clip.name;
+            if (string.IsNullOrEmpty(path)) return clip.name;
+            var clips = AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>().Count(c => !c.name.StartsWith("__preview__"));
+            return ClipNaming.Name(Path.GetFileNameWithoutExtension(path), clip.name, clips, path.EndsWith(".anim", System.StringComparison.OrdinalIgnoreCase));
         }
+
 
         /// <param name="generic">
         /// The clip is not humanoid (the rig has no human avatar): its curves are sampled on the rig as they are. The top-level bones are then recorded
@@ -85,6 +82,12 @@ namespace UnityToRebelFork.Editor
                 if (!generic)
                     foreach (var bone in topLevel)
                         bindWorld[bone] = bone.localToWorldMatrix;
+                // With ExportSettings.GroundHumanoidClips the clip is put on the ground. Unity's humanoid retargeting scales the source's hips height to the rig, and a rig whose
+                // legs are longer or shorter for its hips than the source's has its feet in the floor or above it (in Unity, root height and foot IK hide this at play time; the
+                // sampling here has neither). How far the feet go below the height they have in the bind pose (where the soles are on the floor) is measured at the ankles and the
+                // toes, and the top-level bones are moved up or down by it. A clip whose feet never come near the floor (a fall) is left as it is.
+                var feet = settings.GroundHumanoidClips && !generic && animator != null ? GroundBones(animator) : new List<(Transform Bone, float BindHeight)>();
+                float lowest = float.MaxValue;
                 AnimationMode.StartAnimationMode();
                 try
                 {
@@ -93,6 +96,7 @@ namespace UnityToRebelFork.Editor
                         AnimationMode.BeginSampling();
                         AnimationMode.SampleAnimationClip(sampleTarget, clip, t);
                         AnimationMode.EndSampling();
+                        foreach (var (foot, bindHeight) in feet) lowest = Mathf.Min(lowest, foot.position.y - bindHeight);
                         if (reference.Count == 0)
                         {
                             foreach (var bone in topLevel)
@@ -123,14 +127,28 @@ namespace UnityToRebelFork.Editor
                     AnimationMode.StopAnimationMode();
                 }
 
+                if (feet.Count > 0 && Mathf.Abs(lowest) > 0.002f && Mathf.Abs(lowest) <= MaxGroundCorrection)
+                {
+                    // Up by what the feet went below the floor (down by what they stayed above it), in the space the top-level bones are recorded in.
+                    var lift = meshSpace.MultiplyVector(new Vector3(0f, -lowest, 0f));
+                    foreach (var bone in topLevel)
+                        samples[bone] = samples[bone].Select(k => (k.Item1, k.Item2 + lift, k.Item3, k.Item4)).ToList();
+                    Debug.Log($"[HumanoidClipBaker] {clip.name}: put on the ground ({-lowest * 100f:0.0} cm).");
+                }
+
+                // The jaw and the eyes of a clip that does not move them (a body clip) would get the pose of their muscles at zero, which is not the model's: an open mouth,
+                // eyes turned in their sockets. They get no track, so they keep the pose of the model (and a face animation of its own can move them).
+                var unmoved = !generic && animator != null ? UnmovedFaceBones(clip, animator) : new HashSet<Transform>();
+                var written = bones.Where(b => !unmoved.Contains(b)).ToList();
+
                 using (var stream = settings.CreateFile(resourcePath))
                 using (var writer = new BinaryWriter(stream))
                 {
                     writer.Write(new byte[] { 0x55, 0x41, 0x4e, 0x49 });
                     writer.WriteStringSZ(ClipName(clip));
                     writer.Write(clip.length);
-                    writer.Write(bones.Count);
-                    foreach (var bone in bones)
+                    writer.Write(written.Count);
+                    foreach (var bone in written)
                     {
                         var list = samples[bone];
                         writer.WriteStringSZ(System.Uri.EscapeDataString(bone.name)); // As the bone is named in the model (see ExporterBase.DecorateName).
@@ -152,6 +170,21 @@ namespace UnityToRebelFork.Editor
             {
                 UnityEngine.Object.DestroyImmediate(instance);
             }
+        }
+
+        /// <summary>The most a clip is moved to put its feet on the ground (metres); a clip whose feet stay further from the floor is in the air.</summary>
+        private const float MaxGroundCorrection = 0.10f;
+
+        /// <summary>The ankles and toes of a humanoid rig with their heights in the pose the rig has before a clip moves it (the bind pose: the soles on the floor).</summary>
+        private static List<(Transform Bone, float BindHeight)> GroundBones(Animator animator)
+        {
+            var result = new List<(Transform, float)>();
+            foreach (var human in new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot, HumanBodyBones.LeftToes, HumanBodyBones.RightToes })
+            {
+                var bone = animator.GetBoneTransform(human);
+                if (bone != null) result.Add((bone, bone.position.y));
+            }
+            return result;
         }
 
         /// <summary>
@@ -178,6 +211,36 @@ namespace UnityToRebelFork.Editor
         }
 
         /// <summary>The bones of every skinned mesh under the rig, parents first, without duplicates.</summary>
+        /// <summary>The muscles (as the curves of a humanoid clip name them) that move the jaw and each eye.</summary>
+        private static readonly (HumanBodyBones Bone, string[] Muscles)[] FaceMuscles =
+        {
+            (HumanBodyBones.Jaw, new[] { "Jaw Close", "Jaw Left-Right" }),
+            (HumanBodyBones.LeftEye, new[] { "Left Eye Down-Up", "Left Eye In-Out" }),
+            (HumanBodyBones.RightEye, new[] { "Right Eye Down-Up", "Right Eye In-Out" }),
+        };
+
+        /// <summary>The jaw and eye bones of the avatar whose muscles the clip does not move: no curve, or one that keeps its value (an imported clip has a curve for every muscle).</summary>
+        private static HashSet<Transform> UnmovedFaceBones(AnimationClip clip, Animator animator)
+        {
+            var result = new HashSet<Transform>();
+            if (animator.avatar == null || !animator.avatar.isHuman) return result;
+            var curves = new HashSet<string>();
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                if (curve == null || curve.length == 0) continue;
+                var first = curve.keys[0].value;
+                if (curve.keys.Any(k => Mathf.Abs(k.value - first) > 1e-4f || Mathf.Abs(k.inTangent) > 1e-4f || Mathf.Abs(k.outTangent) > 1e-4f))
+                    curves.Add(binding.propertyName);
+            }
+            foreach (var (human, muscles) in FaceMuscles)
+            {
+                var bone = animator.GetBoneTransform(human);
+                if (bone != null && !muscles.Any(curves.Contains)) result.Add(bone);
+            }
+            return result;
+        }
+
         private static List<Transform> CollectBones(GameObject instance)
         {
             var result = new List<Transform>();

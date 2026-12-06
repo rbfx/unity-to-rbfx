@@ -106,6 +106,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             public bool TryGetValue(SgProperty property, out Val value) => inner.TryGetValue(property, out value);
             public string GetTexture(SgProperty property) => inner.GetTexture(property);
             public bool IsKeywordEnabled(string reference) => inner.IsKeywordEnabled(reference);
+            public bool IsUniform(string tex, int channel) => inner.IsUniform(tex, channel);
 
             public Val Sample(string tex, SgSampleKind kind, Val uv)
             {
@@ -212,6 +213,9 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             return analysis;
         }
 
+        /// <summary>Whether all the given channels of a texture are uniform (see <see cref="IShaderGraphInputs.IsUniform"/>).</summary>
+        private bool Uniform(string texture, params int[] channels) => channels.All(c => inputs.IsUniform(texture, c));
+
         private static string Format(float v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
         private static float MaxAbs(Val v) => Math.Max(Math.Max(Math.Abs(v.X), Math.Abs(v.Y)), Math.Max(Math.Abs(v.Z), Math.Abs(v.W)));
@@ -246,7 +250,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             var bestInverted = true;
             foreach (var texture in textures)
             {
-                if (normalKind.Contains(texture)) continue;
+                if (normalKind.Contains(texture) || Uniform(texture, 0, 1, 2)) continue;
                 var score = ColorScore(responses[texture], "BaseColor", out var textureInverted);
                 if (score > bestScore && (bestInverted || !textureInverted) || bestInverted && !textureInverted && score > MinColorInfluence)
                 {
@@ -294,6 +298,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             foreach (var texture in textures)
             {
                 // The texture's red and green move the normal's x and y (one that is read as colour and used as a normal later on does as well).
+                if (Uniform(texture, 0, 1)) continue;
                 var r = responses[texture];
                 if (Math.Abs(r[0].Slope("NormalTS").X) < MinNormalInfluence || Math.Abs(r[1].Slope("NormalTS").Y) < MinNormalInfluence) continue;
                 var score = NormalScore(r, normalKind.Contains(texture));
@@ -324,6 +329,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
                 var r = responses[texture];
                 for (var channel = 0; channel < 4; channel++)
                 {
+                    if (inputs.IsUniform(texture, channel)) continue;
                     var influence = Math.Abs(r[channel].AtHi[block].X - r[channel].AtLo[block].X);
                     if (influence > bestInfluence)
                     {
@@ -373,7 +379,7 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             var bestScore = MinColorInfluence;
             foreach (var texture in textures)
             {
-                if (normalKind.Contains(texture)) continue;
+                if (normalKind.Contains(texture) || Uniform(texture, 0, 1, 2)) continue;
                 var score = ColorScore(responses[texture], "Emission");
                 if (score > bestScore)
                 {

@@ -38,6 +38,7 @@ namespace UnityToRebelFork.Editor
             container.RegisterSingleton<IShaderMapping, ToonShaderMapping>(nameof(ToonShaderMapping));
             container.RegisterSingleton<IShaderMapping, MobileVertexLitShaderMapping>(nameof(MobileVertexLitShaderMapping));
             container.RegisterSingleton<IShaderMapping, StandardShaderMapping>(nameof(StandardShaderMapping));
+            container.RegisterSingleton<IShaderMapping, UrpLitShaderMapping>(nameof(UrpLitShaderMapping));
             container.RegisterSingleton<IShaderMapping, StandardSpecularShaderMapping>(nameof(StandardSpecularShaderMapping));
             container.RegisterSingleton<IShaderMapping, LegacyDiffuseShaderMapping>(nameof(LegacyDiffuseShaderMapping));
             container.RegisterSingleton<IShaderMapping, LitOpaqueShaderMapping>(nameof(LitOpaqueShaderMapping));

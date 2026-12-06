@@ -92,6 +92,13 @@ namespace UnityToRebelFork.Editor.ShaderGraphs
             return normalMaps[id] = importer != null && importer.textureType == TextureImporterType.NormalMap;
         }
 
+        public bool IsUniform(string id, int channel)
+        {
+            // No texture reads the default of its type, the same everywhere.
+            var texture = Resolve(id);
+            return texture == null || TextureStatistics.IsUniform(texture, channel);
+        }
+
         public Val Sample(string id, SgSampleKind kind, Val uv)
         {
             if (id.StartsWith("#none", System.StringComparison.Ordinal))

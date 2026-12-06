@@ -104,6 +104,18 @@ namespace UnityToRebelFork.Editor
             return material.renderQueue >= (int)RenderQueue.Transparent;
         }
 
+        /// <summary>
+        /// Whether a transparent material blends in Unity's Alpha mode, which fades the reflections with the rest (URP: _Blend 0 without Preserve Specular; HDRP: _BlendMode 0),
+        /// rather than Premultiply, which keeps them.
+        /// </summary>
+        private static bool IsAlphaFade(UnityEngine.Material material)
+        {
+            if (material.HasProperty("_Blend"))
+                return (int)material.GetFloat("_Blend") == 0 && !(material.HasProperty("_BlendModePreserveSpecular") && material.GetFloat("_BlendModePreserveSpecular") > 0.5f);
+            if (material.HasProperty("_BlendMode")) return (int)material.GetFloat("_BlendMode") == 0;
+            return false;
+        }
+
         private static bool IsAlphaClip(UnityEngine.Material material)
         {
             if (material.HasProperty("_AlphaClip")) return material.GetFloat("_AlphaClip") > 0.5f;
@@ -115,6 +127,21 @@ namespace UnityToRebelFork.Editor
         {
             if (material.HasProperty("_Cull")) return (int)material.GetFloat("_Cull") == (int)UnityEngine.Rendering.CullMode.Off;
             if (material.HasProperty("_DoubleSidedEnable")) return material.GetFloat("_DoubleSidedEnable") > 0.5f;
+            return false;
+        }
+
+        /// <summary>Whether the graph, or a Sub Graph in it, reads the colour of the vertices (a Vertex Color node). A Sub Graph that cannot be found counts as reading it.</summary>
+        private bool UsesVertexColor(ShaderGraphDocument document, int depth)
+        {
+            if (depth > 16) return true;
+            foreach (var node in document.Nodes.Values)
+            {
+                if (node.Type == "VertexColorNode") return true;
+                if (node.Type != "SubGraphNode") continue;
+                var guid = ShaderGraphEvaluator.ExtractSubGraphGuid((string)node.Raw["m_SerializedSubGraph"]);
+                var sub = guid == null ? null : LoadSubGraph(guid);
+                if (sub == null || UsesVertexColor(sub, depth + 1)) return true;
+            }
             return false;
         }
 
@@ -135,6 +162,12 @@ namespace UnityToRebelFork.Editor
             var needAlpha = alphaTexture != null && (clip || transparent);
 
             MapCommonParameters(material, model, normal != null);
+            // The engine multiplies the albedo by the colour of the vertices unless told not to; a graph that never reads them leaves them out.
+            if (!UsesVertexColor(document, 0))
+            {
+                model.PSDefines.Add("IGNOREVERTEXCOLOR");
+                model.VSDefines.Add("IGNOREVERTEXCOLOR");
+            }
             // The queue says nothing about a graph: the alpha test is on when the material clips and the graph's alpha comes from a texture.
             model.PSDefines.Remove("ALPHAMASK");
             if (clip && needAlpha)
@@ -142,7 +175,9 @@ namespace UnityToRebelFork.Editor
                 model.PSDefines.Add("ALPHAMASK");
                 model.AlphaCutoff = analysis.AlphaCutoff;
             }
-            model.Techniques.Add(new TechniqueModel { Name = transparent ? "Techniques/LitTransparent.xml" : "Techniques/LitOpaque.xml" });
+            // A transparent material in Unity's Alpha mode fades all of its light, reflections included; LitTransparent premultiplies and keeps a metal's reflection whole
+            // (opaque), which only Premultiply or Preserve Specular do in Unity.
+            model.Techniques.Add(new TechniqueModel { Name = !transparent ? "Techniques/LitOpaque.xml" : IsAlphaFade(material) ? "Techniques/LitTransparentFade.xml" : "Techniques/LitTransparent.xml" });
             if (document.IsUnlit)
                 analysis.Notes.Add("unlit graph exported as a lit material");
 

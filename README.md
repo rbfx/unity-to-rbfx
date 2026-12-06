@@ -68,7 +68,11 @@ the master outputs says what the texture does. From that the exporter finds, wha
 
 The summary of every material is logged (`[ShaderGraph] material '...'`) with the influence of each texture, so a wrong guess is easy to see. A graph the reader does not
 understand (the old pre-2020.2 format, an error) goes to `DefaultShaderMapping`; nodes the interpreter does not know give the average of their inputs and a warning, nodes that
-depend on the world (time, position, noise) give fixed values. Not done: unlit graphs are exported as lit materials; curves in a mask (a threshold, a smoothstep) are fitted by a
+depend on the world (time, position, noise) give fixed values. A Custom Function node (its HLSL is not run) with a vector output passes its main input through: the first
+connected input of the output's size (a UV rescale, a colour recolouring, a normal with detail added); one that only takes textures gives its first texture that is not a detail
+map, sampled at its UV input. A channel of a texture that is the same all over (the solid placeholder of a layer the material does not use) is never the source of an output,
+only part of its constant. A graph that reads no vertex colours gets `IGNOREVERTEXCOLOR`, and a transparent material in Alpha mode (not Premultiply or Preserve Specular) uses
+`LitTransparentFade`, which fades the reflections with the rest (`LitTransparent` keeps a metal's reflection whole, so a metallic film would be opaque). Not done: unlit graphs are exported as lit materials; curves in a mask (a threshold, a smoothstep) are fitted by a
 straight line between the mask's 0 and 1; a texture used by several outputs in ways the exporter cannot share (one coordinate transform per material) uses the albedo's.
 
 The reader (`ShaderGraphDocument`), interpreter (`ShaderGraphEvaluator`) and analyser (`ShaderGraphAnalyzer`) use no Unity types and are tested as plain NUnit tests

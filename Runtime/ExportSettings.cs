@@ -19,6 +19,9 @@ namespace UnityToRebelFork.Editor
         [Tooltip("Toe only: normalize the exported humanoid clips with the toe CLI (anim normalize_all) into Animations/Humanoid/<rig>.")]
         public bool NormalizeHumanoidClips = false;
 
+        [Tooltip("Humanoid clips baked onto a rig are put on the ground: each clip is moved up or down so that its feet come down to the height they have in the rig's bind pose. Retargeting onto a rig with other leg proportions than the source's leaves the feet in the floor or above it otherwise.")]
+        public bool GroundHumanoidClips = false;
+
         [Tooltip("Toe only: path of toe.dll (src/Toe.Cli/bin/Release/net10.0/toe.dll). Normalization and cube map prefiltering are skipped if empty.")]
         public string ToeCliPath;
 

@@ -56,6 +56,26 @@ namespace UnityToRebelFork
                 return id;
             }
 
+            /// <summary>A Custom Function node with typed slots (id, name, isInput, slot type such as "Vector2MaterialSlot"); returns the node's id.</summary>
+            public string CustomFunction(string function, params (int id, string name, bool input, string type)[] slots)
+            {
+                var id = NewId();
+                var slotIds = new List<string>();
+                foreach (var slot in slots)
+                {
+                    var slotId = NewId();
+                    var value = slot.type.StartsWith("Texture2D") ? "{\"m_SerializedTexture\":\"\",\"m_Guid\":\"\"}"
+                        : slot.type == "Vector1MaterialSlot" ? "1.0" : "{\"x\":1.0,\"y\":1.0,\"z\":1.0,\"w\":1.0}";
+                    objects.Add("{\"m_Type\":\"UnityEditor.ShaderGraph." + slot.type + "\",\"m_ObjectId\":\"" + slotId + "\",\"m_Id\":" + slot.id + ",\"m_DisplayName\":\"" + slot.name
+                                + "\",\"m_SlotType\":" + (slot.input ? 0 : 1) + ",\"m_ShaderOutputName\":\"" + slot.name + "\",\"m_Value\":" + value + "}");
+                    slotIds.Add("{\"m_Id\":\"" + slotId + "\"}");
+                }
+                objects.Add("{\"m_Type\":\"UnityEditor.ShaderGraph.CustomFunctionNode\",\"m_ObjectId\":\"" + id + "\",\"m_Name\":\"Custom Function\",\"m_Slots\":[" + string.Join(",", slotIds)
+                            + "],\"m_SourceType\":1,\"m_FunctionName\":\"" + function + "\",\"m_FunctionBody\":\"\"}");
+                nodes.Add(id);
+                return id;
+            }
+
             public string PropertyNode(string propertyId) => Node("PropertyNode", ",\"m_Property\":{\"m_Id\":\"" + propertyId + "\"}", (0, "Out", false, 0f));
             public string Multiply(float b = 1f) => Node("MultiplyNode", "", (0, "A", true, 1f), (1, "B", true, b), (2, "Out", false, 0f));
             public string Lerp() => Node("LerpNode", "", (0, "A", true, 0f), (1, "B", true, 1f), (2, "T", true, 0f), (3, "Out", false, 0f));
@@ -97,6 +117,10 @@ namespace UnityToRebelFork
             public readonly Dictionary<string, float> Floats = new Dictionary<string, float>();
             public readonly Dictionary<string, Val> Colors = new Dictionary<string, Val>();
             public readonly HashSet<string> Textures = new HashSet<string>();
+            public readonly HashSet<string> UniformTextures = new HashSet<string>();
+
+            /// <summary>The average of a texture, where it is not the grey of the default.</summary>
+            public readonly Dictionary<string, Val> Means = new Dictionary<string, Val>();
 
             public bool TryGetValue(SgProperty property, out Val value)
             {
@@ -111,8 +135,10 @@ namespace UnityToRebelFork
 
             public string GetTexture(SgProperty property) => Textures.Contains(property.Reference) ? property.Reference : null;
             public bool IsKeywordEnabled(string reference) => false;
+            public bool IsUniform(string texture, int channel) => UniformTextures.Contains(texture);
 
-            public Val Sample(string texture, SgSampleKind kind, Val uv) => kind == SgSampleKind.Normal ? new Val(0.5f, 0.5f, 1f, 1f) : new Val(0.5f, 0.5f, 0.5f, 1f);
+            public Val Sample(string texture, SgSampleKind kind, Val uv) =>
+                kind == SgSampleKind.Normal ? new Val(0.5f, 0.5f, 1f, 1f) : Means.TryGetValue(texture, out var mean) ? mean : new Val(0.5f, 0.5f, 0.5f, 1f);
         }
 
         private static ShaderGraphAnalysis Analyze(GraphWriter writer, Inputs inputs)
@@ -266,6 +292,100 @@ namespace UnityToRebelFork
             Assert.AreEqual(3f, analysis.VB, 0.001f);
             Assert.AreEqual(0f, analysis.UB, 0.001f);
             Assert.AreEqual(0f, analysis.UC, 0.001f);
+        }
+
+        [Test]
+        public void ACustomFunctionOnTheCoordinatesPassesThemThrough()
+        {
+            // IdaFaber's RescaleUVByCenter(uv, scale): the identity at scale 1. Averaged with its scale it was (uv + 1) / 2, a quarter of the texture.
+            var g = new GraphWriter();
+            var inputs = new Inputs();
+            var scale = g.PropertyNode(g.FloatProperty("_Scale", 1f));
+            var uv = g.Uv();
+            var rescale = g.CustomFunction("RescaleUVByCenter", (0, "uv", true, "Vector2MaterialSlot"), (1, "scaleFactor", true, "Vector1MaterialSlot"),
+                (2, "centeredUV", false, "Vector2MaterialSlot"));
+            g.Edge(uv, 0, rescale, 0);
+            g.Edge(scale, 0, rescale, 1);
+            var color = SampleOf(g, inputs, "_Base", uv: rescale);
+            g.Block("BaseColor", color, 0);
+            inputs.Floats["_Scale"] = 1f;
+
+            var analysis = Analyze(g, inputs);
+
+            Assert.AreEqual("_Base", analysis.Albedo);
+            Assert.IsFalse(analysis.HasUv, "the custom function should leave the coordinates as they are");
+        }
+
+        [Test]
+        public void ACustomFunctionOnTheColorKeepsTheAlbedoAndItsTint()
+        {
+            // IdaFaber's MatID: recolours areas of a colour; with nothing to recolour the colour comes out as it went in.
+            var g = new GraphWriter();
+            var inputs = new Inputs();
+            var color = SampleOf(g, inputs, "_Base");
+            var expand = g.PropertyNode(g.FloatProperty("_Expand", 0f));
+            var matId = g.CustomFunction("MatID", (0, "Expand", true, "Vector1MaterialSlot"), (1, "BaseColor", true, "Vector3MaterialSlot"),
+                (2, "final_color", false, "Vector3MaterialSlot"));
+            g.Edge(expand, 0, matId, 0);
+            g.Edge(color, 0, matId, 1);
+            g.Block("BaseColor", matId, 2);
+
+            var analysis = Analyze(g, inputs);
+
+            Assert.AreEqual("_Base", analysis.Albedo);
+            Assert.AreEqual(1f, analysis.AlbedoTint.X, 0.01f);
+        }
+
+        [Test]
+        public void ACustomFunctionThatTakesNormalMapsGivesTheNormalMapNotTheDetail()
+        {
+            // IdaFaber's microdetail(MicroDetailMap, NormalMap1, NormalMap2, uv): the normal map, with a tiled detail map added over it.
+            var g = new GraphWriter();
+            var inputs = new Inputs();
+            var color = SampleOf(g, inputs, "_Base");
+            var detail = g.PropertyNode(g.TextureProperty("_Detail"));
+            var normal = g.PropertyNode(g.TextureProperty("_Normal"));
+            inputs.Textures.Add("_Detail");
+            inputs.Textures.Add("_Normal");
+            var uv = g.Uv();
+            var micro = g.CustomFunction("microdetail", (0, "MicroDetailMap", true, "Texture2DInputMaterialSlot"), (1, "NormalMap1", true, "Texture2DInputMaterialSlot"),
+                (2, "uv_main", true, "Vector2MaterialSlot"), (3, "Out", false, "Vector3MaterialSlot"));
+            g.Edge(detail, 0, micro, 0);
+            g.Edge(normal, 0, micro, 1);
+            g.Edge(uv, 0, micro, 2);
+            g.Block("BaseColor", color, 0);
+            g.Block("NormalTS", micro, 3);
+
+            var analysis = Analyze(g, inputs);
+
+            Assert.AreEqual("_Normal", analysis.Normal);
+            Assert.AreEqual(1f, analysis.NormalScale, 0.15f);
+        }
+
+        [Test]
+        public void ASolidPlaceholderIsNeverTheSourceOfAnOutput()
+        {
+            // IdaFaber's unused layers: the alpha of a transparent placeholder blends in an extra metallic. The real source is the mask map, however weak its part.
+            var g = new GraphWriter();
+            var inputs = new Inputs();
+            var color = SampleOf(g, inputs, "_Base");
+            var mask = SampleOf(g, inputs, "_Mask");
+            var layer = SampleOf(g, inputs, "_Placeholder");
+            var weak = g.Multiply(0.2f);
+            var metallic = g.Lerp();
+            g.Edge(mask, 4, weak, 0);
+            g.Edge(weak, 2, metallic, 0);
+            g.Edge(layer, 7, metallic, 2);
+            g.Block("BaseColor", color, 0);
+            g.Block("Metallic", metallic, 3);
+            inputs.UniformTextures.Add("_Placeholder");
+            inputs.Means["_Placeholder"] = new Val(0f, 0f, 0f, 0f);
+
+            var analysis = Analyze(g, inputs);
+
+            Assert.AreEqual("_Base", analysis.Albedo);
+            Assert.AreEqual("_Mask", analysis.Metallic.Texture);
+            Assert.AreEqual(0, analysis.Metallic.Channel);
         }
 
         [Test]
