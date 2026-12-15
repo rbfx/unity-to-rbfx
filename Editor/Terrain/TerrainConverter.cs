@@ -33,6 +33,12 @@ namespace UnityToRebelFork.Editor.Terrains
 
         /// <summary>Things the terrain has that are not exported (the exporter fills these in so the warnings are in one place).</summary>
         public bool HasHoles, HasTrees, HasDetails;
+
+        /// <summary>Samples across the holes mask (holesResolution: one a cell of the terrain); 0 without one.</summary>
+        public int HolesResolution;
+
+        /// <summary>Whether each cell is solid, [z * HolesResolution + x], z from the south (what TerrainData.GetHoles gives, true for ground, false for a hole). Null without holes.</summary>
+        public bool[] Holes;
     }
 
     /// <summary>The terrain as rbfx's <c>Terrain</c> component takes it.</summary>
@@ -45,6 +51,10 @@ namespace UnityToRebelFork.Editor.Terrains
         /// <summary>The weights picture: RGB, the first row the north edge. Red, green and blue are the first three layers.</summary>
         public byte[] WeightsRgb;
         public int WeightsSize;
+
+        /// <summary>The hole map: RGB (grey), the first row the north edge; 255 is ground and 0 a hole (rbfx's Terrain takes red below 128 as a hole). Null when the terrain has no hole.</summary>
+        public byte[] HolesRgb;
+        public int HolesSize;
 
         /// <summary>Vertex Spacing of the component.</summary>
         public float SpacingX, SpacingY, SpacingZ;
@@ -105,10 +115,33 @@ namespace UnityToRebelFork.Editor.Terrains
 
             ConvertWeights(source, result);
 
-            if (source.HasHoles) result.Warnings.Add("the terrain has holes; they are drawn as ground");
+            ConvertHoles(source, result);
             if (source.HasTrees) result.Warnings.Add("tree instances are not exported");
             if (source.HasDetails) result.Warnings.Add("grass and detail meshes are not exported");
             return result;
+        }
+
+        private static void ConvertHoles(TerrainSourceData source, TerrainResult result)
+        {
+            int h = source.HolesResolution;
+            if (!source.HasHoles || source.Holes == null || h < 1 || source.Holes.Length < h * h)
+            {
+                if (source.HasHoles) result.Warnings.Add("the terrain has holes, but their mask could not be read; they are drawn as ground");
+                return;
+            }
+
+            result.HolesSize = h;
+            result.HolesRgb = new byte[h * h * 3];
+            for (int z = 0; z < h; z++)
+            {
+                int row = h - 1 - z; // The first row of the picture is the north edge.
+                for (int x = 0; x < h; x++)
+                {
+                    byte value = source.Holes[z * h + x] ? (byte)255 : (byte)0;
+                    int o = (row * h + x) * 3;
+                    result.HolesRgb[o] = result.HolesRgb[o + 1] = result.HolesRgb[o + 2] = value;
+                }
+            }
         }
 
         /// <summary>Only the settings of the component (spacing, patch size, centre) for a terrain of this size, without converting its pixels.</summary>

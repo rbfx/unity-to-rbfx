@@ -9,6 +9,8 @@ namespace UnityToRebelFork.Editor
     {
         protected static readonly RbfxAttribute<bool> IsEnabledAttr = new ("Is Enabled", VariantType.VarBool, new Variant(true), _=>((Terrain)_).IsEnabled, (_,v)=>((Terrain)_).IsEnabled = v);
         protected static readonly RbfxAttribute<ResourceRef> HeightMapAttr = new ("Height Map", VariantType.VarResourceRef, new Variant(new ResourceRef("Image", "")), _=>((Terrain)_).HeightMap, (_,v)=>((Terrain)_).HeightMap = v);
+        // Added by hand (Toe.Engine's Terrain, not rbfx's): the picture of the holes, see TerrainExporter.
+        protected static readonly RbfxAttribute<ResourceRef> HoleMapAttr = new ("Hole Map", VariantType.VarResourceRef, new Variant(new ResourceRef("Image", "")), _=>((Terrain)_).HoleMap, (_,v)=>((Terrain)_).HoleMap = v);
         protected static readonly RbfxAttribute<ResourceRef> MaterialAttr = new ("Material", VariantType.VarResourceRef, new Variant(new ResourceRef("Material", "")), _=>((Terrain)_).Material, (_,v)=>((Terrain)_).Material = v);
         protected static readonly RbfxAttribute<int> NorthNeighborNodeIDAttr = new ("North Neighbor NodeID", VariantType.VarInt, new Variant(0), _=>((Terrain)_).NorthNeighborNodeID, (_,v)=>((Terrain)_).NorthNeighborNodeID = v);
         protected static readonly RbfxAttribute<int> SouthNeighborNodeIDAttr = new ("South Neighbor NodeID", VariantType.VarInt, new Variant(0), _=>((Terrain)_).SouthNeighborNodeID, (_,v)=>((Terrain)_).SouthNeighborNodeID = v);
@@ -40,6 +42,7 @@ namespace UnityToRebelFork.Editor
             yield return IsEnabledAttr;
             yield return HeightMapAttr;
             yield return MaterialAttr;
+            yield return HoleMapAttr;
             yield return NorthNeighborNodeIDAttr;
             yield return SouthNeighborNodeIDAttr;
             yield return WestNeighborNodeIDAttr;
@@ -70,6 +73,7 @@ namespace UnityToRebelFork.Editor
         protected bool _isEnabled = true;
 
         protected ResourceRef _heightMap = new ResourceRef("Image", "");
+        protected ResourceRef _holeMap = new ResourceRef("Image", "");
 
         protected ResourceRef _material = new ResourceRef("Material", "");
 
@@ -125,6 +129,12 @@ namespace UnityToRebelFork.Editor
         {
             get => _isEnabled;
             set => _isEnabled = value;
+        }
+
+        public ResourceRef HoleMap
+        {
+            get => _holeMap;
+            set => _holeMap = value;
         }
 
         public ResourceRef HeightMap

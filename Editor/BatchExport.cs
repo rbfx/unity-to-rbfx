@@ -424,6 +424,10 @@ namespace UnityToRebelFork.Editor
             };
             foreach (var arg in new[] { settings.ToeCliPath, "--data", settings.path, "anim", "normalize_all", rigFolder, "--model", model, "--out", outFolder })
                 start.ArgumentList.Add(arg);
+            // -humanoidOnly: keep only the humanoid tracks. A rig with helper bones (ActorCore's twist bones) otherwise carries their raw tracks, which twist the legs of a model
+            // that was normalized for the humanoid map.
+            if (Array.Exists(Environment.GetCommandLineArgs(), a => string.Equals(a, "-humanoidOnly", StringComparison.OrdinalIgnoreCase)))
+                start.ArgumentList.Add("--humanoid-only");
             using (var process = System.Diagnostics.Process.Start(start))
             {
                 var errorTask = process.StandardError.ReadToEndAsync();

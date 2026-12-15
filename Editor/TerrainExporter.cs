@@ -17,6 +17,7 @@ namespace UnityToRebelFork.Editor
     {
         private const string HeightSuffix = "_height.png";
         private const string WeightsSuffix = "_weights.png";
+        private const string HolesSuffix = "_holes.png";
 
         private readonly Lazy<ExportOrchestrator> _orchestrator;
 
@@ -33,6 +34,9 @@ namespace UnityToRebelFork.Editor
 
         /// <summary>The weights picture next to a height map.</summary>
         public static string WeightsPath(string heightPath) => ReplaceSuffix(heightPath, WeightsSuffix);
+
+        /// <summary>The hole map next to a height map (written only when the terrain has holes).</summary>
+        public static string HolesPath(string heightPath) => ReplaceSuffix(heightPath, HolesSuffix);
 
         /// <summary>The blend material next to a height map.</summary>
         public static string MaterialPath(string heightPath) => ReplaceSuffix(heightPath, ".material");
@@ -61,6 +65,8 @@ namespace UnityToRebelFork.Editor
 
             if (result.WeightsRgb != null)
                 WritePng(WeightsPath(heightPath), result.WeightsRgb, result.WeightsSize);
+            if (result.HolesRgb != null)
+                WritePng(HolesPath(heightPath), result.HolesRgb, result.HolesSize);
 
             WriteMaterial(asset, result, heightPath);
         }
@@ -128,6 +134,23 @@ namespace UnityToRebelFork.Editor
             }
         }
 
+        /// <summary>Whether the terrain has a hole (then the exporter writes a hole map).</summary>
+        public static bool HasHoles(UnityEngine.TerrainData data)
+        {
+            try
+            {
+                int h = data.holesResolution;
+                if (h <= 0) return false;
+                foreach (var solid in data.GetHoles(0, 0, h, h))
+                    if (!solid) return true;
+            }
+            catch (Exception)
+            {
+                // Older Unity versions have no holes.
+            }
+            return false;
+        }
+
         /// <summary>Copies the numbers of a TerrainData into what the converter reads.</summary>
         internal static TerrainSourceData Read(UnityEngine.TerrainData data)
         {
@@ -152,9 +175,19 @@ namespace UnityToRebelFork.Editor
                 int h = data.holesResolution;
                 if (h > 0)
                 {
-                    var holes = data.GetHoles(0, 0, h, h);
-                    foreach (var solid in holes)
-                        if (!solid) { source.HasHoles = true; break; }
+                    var holes = data.GetHoles(0, 0, h, h); // [z, x], z from the south.
+                    var mask = new bool[h * h];
+                    for (int z = 0; z < h; z++)
+                        for (int x = 0; x < h; x++)
+                        {
+                            mask[z * h + x] = holes[z, x];
+                            if (!holes[z, x]) source.HasHoles = true;
+                        }
+                    if (source.HasHoles)
+                    {
+                        source.HolesResolution = h;
+                        source.Holes = mask;
+                    }
                 }
             }
             catch (Exception)

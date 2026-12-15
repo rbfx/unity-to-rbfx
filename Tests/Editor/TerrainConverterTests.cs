@@ -122,5 +122,53 @@ namespace UnityToRebelFork
             var layerOfPixel = Enumerable.Range(0, 16).Select(p => p / 4).ToArray();
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, TerrainConverter.ChooseLayers(Terrain(4, layerOfPixel), out _));
         }
+
+        // ---- Holes ----
+
+        private static TerrainSourceData WithHoles(int holes, params (int z, int x)[] holeCells)
+        {
+            var source = Terrain(1, new int[16]);
+            source.HasHoles = holeCells.Length > 0;
+            source.HolesResolution = holes;
+            source.Holes = Enumerable.Repeat(true, holes * holes).ToArray(); // z from the south, true is ground
+            foreach (var (z, x) in holeCells) source.Holes[z * holes + x] = false;
+            return source;
+        }
+
+        [Test]
+        public void TheHoleMapIsGreyWithTheNorthRowFirst_GroundWhiteAndHolesBlack()
+        {
+            // 4 x 4 cells with a hole in the south west corner (z 0, x 0) and one in the north east (z 3, x 3).
+            var result = TerrainConverter.Convert(WithHoles(4, (0, 0), (3, 3)));
+
+            Assert.AreEqual(4, result.HolesSize);
+            Assert.AreEqual(4 * 4 * 3, result.HolesRgb.Length);
+            byte At(int row, int x) => result.HolesRgb[(row * 4 + x) * 3];
+            Assert.AreEqual(0, At(3, 0), "south west: the last row, the first column");
+            Assert.AreEqual(0, At(0, 3), "north east: the first row, the last column");
+            Assert.AreEqual(255, At(0, 0));
+            Assert.AreEqual(255, At(3, 3));
+            Assert.AreEqual(255, At(1, 1));
+            Assert.AreEqual(2, result.HolesRgb.Where((_, i) => i % 3 == 0).Count(b => b == 0));
+            Assert.IsFalse(result.Warnings.Any(w => w.Contains("holes")), "the holes are exported now, not warned about");
+        }
+
+        [Test]
+        public void ATerrainWithoutHolesHasNoHoleMap()
+        {
+            var result = TerrainConverter.Convert(WithHoles(4));
+            Assert.IsNull(result.HolesRgb);
+            Assert.AreEqual(0, result.HolesSize);
+        }
+
+        [Test]
+        public void AHoleMaskThatCouldNotBeReadIsWarnedAbout()
+        {
+            var source = WithHoles(4, (1, 1));
+            source.Holes = null;
+            var result = TerrainConverter.Convert(source);
+            Assert.IsNull(result.HolesRgb);
+            Assert.IsTrue(result.Warnings.Any(w => w.Contains("holes")));
+        }
     }
 }

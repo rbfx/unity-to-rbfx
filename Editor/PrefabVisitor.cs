@@ -317,6 +317,7 @@ namespace UnityToRebelFork.Editor
             if (string.IsNullOrEmpty(heightPath)) return;
 
             var size = data.size;
+            bool hasHoles = TerrainExporter.HasHoles(data);
             var layout = Terrains.TerrainConverter.Layout(data.heightmapResolution, size.x, size.y, size.z);
             foreach (var warning in layout.Warnings)
                 Debug.LogWarning($"[Terrain] '{terrain.name}': {warning}.", terrain);
@@ -334,6 +335,7 @@ namespace UnityToRebelFork.Editor
             component.IsEnabled = terrain.enabled && terrain.drawHeightmap;
             component.HeightMap = new ResourceRef("Image", heightPath);
             component.Material = ResourceRef.Create<Material>(TerrainExporter.MaterialPath(heightPath));
+            if (hasHoles) component.HoleMap = new ResourceRef("Image", TerrainExporter.HolesPath(heightPath)); // Written by the exporter next to the height map.
             component.VertexSpacing = new Vector3(layout.SpacingX, layout.SpacingY, layout.SpacingZ);
             component.PatchSize = layout.PatchSize;
             component.CastShadows = terrain.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
